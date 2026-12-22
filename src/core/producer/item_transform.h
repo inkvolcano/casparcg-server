@@ -42,14 +42,20 @@ class item_transform final
     explicit item_transform(tweened_transform tween, bool started);
 
     /**
-     * Any animation starts at the first frame that the item produces, so this does nothing before then
+     * Any animation starts when the item starts to play, so this does nothing before then
      */
     void tick();
 
     /**
-     * Get the transform for drawing a frame of the item
+     * Start the animation, unless that is already done
      */
-    frame_transform fetch_for_frame();
+    void start();
+
+    /**
+     * Get the transform for drawing a frame of the item. This starts the animation when the item is playing, and not
+     * when it shows a still of its first frame after a LOAD.
+     */
+    frame_transform fetch_for_frame(bool playing);
 
     tweened_transform&       tween() { return tween_; }
     const tweened_transform& tween() const { return tween_; }

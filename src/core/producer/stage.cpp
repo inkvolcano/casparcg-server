@@ -281,8 +281,10 @@ struct stage::impl : public std::enable_shared_from_this<impl>
                 tweens_[std::get<0>(transform)].apply(
                     std::get<1>(transform), std::get<2>(transform), std::get<3>(transform));
 
-                if (auto item = get_item_transform(std::get<0>(transform)))
+                if (auto item = get_item_transform(std::get<0>(transform))) {
                     item->tween().apply(std::get<1>(transform), std::get<2>(transform), std::get<3>(transform));
+                    item->start();
+                }
             }
         });
     }
@@ -300,8 +302,10 @@ struct stage::impl : public std::enable_shared_from_this<impl>
             };
 
             apply(tweens_[index]);
-            if (auto item = get_item_transform(index))
+            if (auto item = get_item_transform(index)) {
                 apply(item->tween());
+                item->start();
+            }
         });
     }
 

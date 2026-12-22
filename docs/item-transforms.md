@@ -22,7 +22,9 @@ including the optional duration and tween:
   `CLIP`, `ANCHOR`, `CROP`, `ROTATION`, `PERSPECTIVE` and `VOLUME`.
 - `TRANSFORM CLEAR` is for an item which has nothing changed, but should not use the settings of the layer.
 - As with `MIXER`, the last command decides the duration and tween of all that were started together.
-- An animation starts at the first frame of the item, also when it was loaded much earlier with `LOADBG`.
+- The commands apply in order, so `OPACITY 0|OPACITY 1 25` fades in from nothing.
+- An animation starts when the item starts to play, also when it was loaded much earlier with `LOADBG`. After `LOAD`, the
+  item shows the start of the animation until `PLAY`.
 - An invalid value gives `403`, or `402` when numbers are missing. Nothing is loaded in that case.
 
 `INFO FEATURES` replies with `201 INFO FEATURES OK` and the line `ITEM_TRANSFORM`. Servers without this feature reply with

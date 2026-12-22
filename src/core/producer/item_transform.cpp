@@ -40,12 +40,14 @@ void item_transform::tick()
         tween_.tick(1);
 }
 
-frame_transform item_transform::fetch_for_frame()
+void item_transform::start() { started_ = true; }
+
+frame_transform item_transform::fetch_for_frame(bool playing)
 {
-    if (!started_) {
+    if (playing && !started_) {
         // The same as for a layer, where the first frame that is drawn is already one step into the animation
-        started_ = true;
-        tween_.tick(1);
+        start();
+        tick();
     }
     return tween_.fetch();
 }
@@ -64,18 +66,18 @@ class placed_producer : public frame_producer
 
     const spl::shared_ptr<frame_producer>& producer() const { return producer_; }
 
-    draw_frame place(draw_frame frame) const
+    draw_frame place(draw_frame frame, bool playing) const
     {
-        return frame ? draw_frame::place(std::move(frame), transform_->fetch_for_frame()) : frame;
+        return frame ? draw_frame::place(std::move(frame), transform_->fetch_for_frame(playing)) : frame;
     }
 
     // frame_producer
 
     draw_frame receive_impl(const video_field field, int nb_samples) override
     {
-        return place(producer_->receive(field, nb_samples));
+        return place(producer_->receive(field, nb_samples), true);
     }
-    draw_frame last_frame(const video_field field) override { return place(producer_->last_frame(field)); }
+    draw_frame last_frame(const video_field field) override { return place(producer_->last_frame(field), false); }
     // This is for looking at the item before it is on air, so does not have the transform
     draw_frame first_frame(const video_field field) override { return producer_->first_frame(field); }
 
