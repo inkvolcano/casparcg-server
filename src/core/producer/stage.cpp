@@ -23,6 +23,7 @@
 
 #include "stage.h"
 
+#include "item_transform.h"
 #include "layer.h"
 
 #include "../frame/draw_frame.h"
@@ -108,6 +109,36 @@ struct stage::impl : public std::enable_shared_from_this<impl>
         return it->second;
     }
 
+    /**
+     * Get the transform of the foreground item, if it has its own
+     */
+    std::shared_ptr<item_transform> get_item_transform(int index) const
+    {
+        auto it = layers_.find(index);
+        return it == std::end(layers_) ? nullptr : it->second.foreground_transform();
+    }
+
+    layer& get_layer_with_transform(int index)
+    {
+        auto& layer = get_layer(index);
+        layer.layer_transform(tweens_[index]);
+        return layer;
+    }
+
+    /**
+     * Mark a frame from a layer as such, and apply the transform of the layer if the items don't have their own
+     */
+    static draw_frame transform_layer_frame(draw_frame frame, tweened_transform& tween)
+    {
+        if (frame.has_placed())
+            return draw_frame::flatten_placed(std::move(frame));
+
+        auto result = draw_frame::push(std::move(frame), tween.fetch());
+
+        result.transform().image_transform.enable_geometry_modifiers = true;
+        return result;
+    }
+
   public:
     impl(int channel_index, spl::shared_ptr<diagnostics::graph> graph, const core::video_format_desc& format_desc)
         : channel_index_(channel_index)
@@ -172,10 +203,13 @@ struct stage::impl : public std::enable_shared_from_this<impl>
                     auto has_background_route =
                         std::find(fetch_background.begin(), fetch_background.end(), p->first) != fetch_background.end();
 
+                    layer.layer_transform(tween);
+                    layer.tick_transforms();
+
                     layer_frame res = {};
                     if (l.second) {
-                        res.foreground1 = draw_frame::push(layer.receive(field1, result.nb_samples), tween.fetch());
-                        res.foreground1.transform().image_transform.enable_geometry_modifiers = true;
+                        res.foreground1 =
+                            transform_layer_frame(layer.receive(field1, result.nb_samples), tween);
                     }
 
                     res.has_background = layer.has_background();
@@ -186,8 +220,7 @@ struct stage::impl : public std::enable_shared_from_this<impl>
                         res.is_interlaced = true;
                         if (l.second) {
                             res.foreground2 =
-                                draw_frame::push(layer.receive(video_field::b, result.nb_samples), tween.fetch());
-                            res.foreground2.transform().image_transform.enable_geometry_modifiers = true;
+                                transform_layer_frame(layer.receive(video_field::b, result.nb_samples), tween);
                         }
                         if (has_background_route)
                             res.background2 = layer.receive_background(video_field::b, result.nb_samples);
@@ -245,11 +278,13 @@ struct stage::impl : public std::enable_shared_from_this<impl>
     {
         return executor_.begin_invoke([=] {
             for (auto& transform : transforms) {
-                auto& tween = tweens_[std::get<0>(transform)];
-                auto  src   = tween.fetch();
-                auto  dst   = std::get<1>(transform)(tween.dest());
-                tweens_[std::get<0>(transform)] =
-                    tweened_transform(src, dst, std::get<2>(transform), std::get<3>(transform));
+                tweens_[std::get<0>(transform)].apply(
+                    std::get<1>(transform), std::get<2>(transform), std::get<3>(transform));
+
+                if (auto item = get_item_transform(std::get<0>(transform))) {
+                    item->tween().apply(std::get<1>(transform), std::get<2>(transform), std::get<3>(transform));
+                    item->start();
+                }
             }
         });
     }
@@ -260,35 +295,61 @@ struct stage::impl : public std::enable_shared_from_this<impl>
                                       const tweener&                 tween)
     {
         return executor_.begin_invoke([=] {
-            auto src       = tweens_[index].fetch();
-            auto dst       = transform(src);
-            tweens_[index] = tweened_transform(src, dst, mix_duration, tween);
+            auto apply = [&](tweened_transform& current) {
+                auto src = current.fetch();
+                auto dst = transform(src);
+                current  = tweened_transform(src, dst, mix_duration, tween);
+            };
+
+            apply(tweens_[index]);
+            if (auto item = get_item_transform(index)) {
+                apply(item->tween());
+                item->start();
+            }
         });
     }
 
     std::future<void> clear_transforms(int index)
     {
-        return executor_.begin_invoke([=] { tweens_.erase(index); });
+        return executor_.begin_invoke([=] {
+            tweens_.erase(index);
+            if (auto item = get_item_transform(index))
+                item->tween() = tweened_transform();
+        });
     }
 
     std::future<void> clear_transforms()
     {
-        return executor_.begin_invoke([=] { tweens_.clear(); });
+        return executor_.begin_invoke([=] {
+            tweens_.clear();
+            for (auto& layer : layers_) {
+                if (auto item = layer.second.foreground_transform())
+                    item->tween() = tweened_transform();
+            }
+        });
     }
 
     std::future<frame_transform> get_current_transform(int index)
     {
-        return executor_.begin_invoke([=] { return tweens_[index].fetch(); });
+        return executor_.begin_invoke([=] {
+            auto item = get_item_transform(index);
+            return item ? item->tween().fetch() : tweens_[index].fetch();
+        });
     }
 
-    std::future<void> load(int index, const spl::shared_ptr<frame_producer>& producer, bool preview, bool auto_play)
+    std::future<void> load(int                                    index,
+                           const spl::shared_ptr<frame_producer>& producer,
+                           bool                                   preview,
+                           bool                                   auto_play,
+                           const std::shared_ptr<item_transform>& transform)
     {
-        return executor_.begin_invoke([=] { get_layer(index).load(producer, preview, auto_play); });
+        return executor_.begin_invoke(
+            [=] { get_layer_with_transform(index).load(producer, preview, auto_play, transform); });
     }
 
     std::future<void> preview(int index)
     {
-        return executor_.begin_invoke([=] { get_layer(index).preview(); });
+        return executor_.begin_invoke([=] { get_layer_with_transform(index).preview(); });
     }
 
     std::future<void> pause(int index)
@@ -303,7 +364,7 @@ struct stage::impl : public std::enable_shared_from_this<impl>
 
     std::future<void> play(int index)
     {
-        return executor_.begin_invoke([=] { get_layer(index).play(); });
+        return executor_.begin_invoke([=] { get_layer_with_transform(index).play(); });
     }
 
     std::future<void> stop(int index)
@@ -453,9 +514,13 @@ std::future<void> stage::apply_transform(int                                    
 std::future<void>            stage::clear_transforms(int index) { return impl_->clear_transforms(index); }
 std::future<void>            stage::clear_transforms() { return impl_->clear_transforms(); }
 std::future<frame_transform> stage::get_current_transform(int index) { return impl_->get_current_transform(index); }
-std::future<void> stage::load(int index, const spl::shared_ptr<frame_producer>& producer, bool preview, bool auto_play)
+std::future<void> stage::load(int                                    index,
+                              const spl::shared_ptr<frame_producer>& producer,
+                              bool                                   preview,
+                              bool                                   auto_play,
+                              std::shared_ptr<item_transform>        transform)
 {
-    return impl_->load(index, producer, preview, auto_play);
+    return impl_->load(index, producer, preview, auto_play, transform);
 }
 std::future<void> stage::preview(int index) { return impl_->preview(index); }
 std::future<void> stage::pause(int index) { return impl_->pause(index); }
@@ -542,10 +607,13 @@ std::future<frame_transform> stage_delayed::get_current_transform(int index)
 {
     return executor_.begin_invoke([=]() { return stage_->get_current_transform(index).get(); });
 }
-std::future<void>
-stage_delayed::load(int index, const spl::shared_ptr<frame_producer>& producer, bool preview, bool auto_play)
+std::future<void> stage_delayed::load(int                                    index,
+                                      const spl::shared_ptr<frame_producer>& producer,
+                                      bool                                   preview,
+                                      bool                                   auto_play,
+                                      std::shared_ptr<item_transform>        transform)
 {
-    return executor_.begin_invoke([=]() { return stage_->load(index, producer, preview, auto_play).get(); });
+    return executor_.begin_invoke([=]() { return stage_->load(index, producer, preview, auto_play, transform).get(); });
 }
 std::future<void> stage_delayed::preview(int index)
 {

@@ -44,6 +44,8 @@ class graph;
 
 namespace caspar { namespace core {
 
+class item_transform;
+
 struct layer_frame
 {
     bool       is_interlaced;
@@ -74,14 +76,18 @@ class stage_base
     virtual ~stage_base() {}
 
     // Methods
+    // The transform methods apply to the layer, and to the item in its foreground if that has its own transform
     virtual std::future<void> apply_transforms(const std::vector<transform_tuple_t>& transforms) = 0;
     virtual std::future<void>
     apply_transform(int index, const transform_func_t& transform, unsigned int mix_duration, const tweener& tween) = 0;
     virtual std::future<void>            clear_transforms(int index)                                               = 0;
     virtual std::future<void>            clear_transforms()                                                        = 0;
     virtual std::future<frame_transform> get_current_transform(int index)                                          = 0;
-    virtual std::future<void>
-    load(int index, const spl::shared_ptr<frame_producer>& producer, bool preview = false, bool auto_play = false) = 0;
+    virtual std::future<void>            load(int                                    index,
+                                              const spl::shared_ptr<frame_producer>& producer,
+                                              bool                                   preview   = false,
+                                              bool                                   auto_play = false,
+                                              std::shared_ptr<item_transform>        transform = nullptr)     = 0;
     virtual std::future<void>         preview(int index)                                                           = 0;
     virtual std::future<void>         pause(int index)                                                             = 0;
     virtual std::future<void>         resume(int index)                                                            = 0;
@@ -131,7 +137,8 @@ class stage final : public stage_base
     std::future<void>            load(int                                    index,
                                       const spl::shared_ptr<frame_producer>& producer,
                                       bool                                   preview   = false,
-                                      bool                                   auto_play = false) override;
+                                      bool                                   auto_play = false,
+                                      std::shared_ptr<item_transform>        transform = nullptr) override;
     std::future<void>            preview(int index) override;
     std::future<void>            pause(int index) override;
     std::future<void>            resume(int index) override;
@@ -187,7 +194,8 @@ class stage_delayed final : public stage_base
     std::future<void>            load(int                                    index,
                                       const spl::shared_ptr<frame_producer>& producer,
                                       bool                                   preview   = false,
-                                      bool                                   auto_play = false) override;
+                                      bool                                   auto_play = false,
+                                      std::shared_ptr<item_transform>        transform = nullptr) override;
     std::future<void>            preview(int index) override;
     std::future<void>            pause(int index) override;
     std::future<void>            resume(int index) override;

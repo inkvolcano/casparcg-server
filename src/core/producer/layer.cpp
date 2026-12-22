@@ -24,9 +24,13 @@
 #include "layer.h"
 
 #include "frame_producer.h"
+#include "item_transform.h"
 
 #include "../frame/draw_frame.h"
 #include "../video_format.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace caspar { namespace core {
 
@@ -41,6 +45,19 @@ struct layer::impl
     bool auto_play_ = false;
     bool paused_    = false;
 
+    // The transforms owned by the items. These are null for items which use the transform of the layer
+    std::shared_ptr<item_transform> foreground_transform_;
+    std::shared_ptr<item_transform> background_transform_;
+
+    // While true, the frames of the foreground include the transforms
+    bool foreground_is_placed_ = false;
+
+    // A copy of the transform of the layer, for placing an item without its own transform
+    spl::shared_ptr<item_transform> layer_transform_ = spl::make_shared<item_transform>(tweened_transform{}, true);
+
+    // Every transform which may be on air, including that of an outgoing item
+    std::vector<std::weak_ptr<item_transform>> live_transforms_;
+
   public:
     impl(const core::video_format_desc format_desc)
         : format_desc_(format_desc)
@@ -51,10 +68,17 @@ struct layer::impl
 
     void resume() { paused_ = false; }
 
-    void load(spl::shared_ptr<frame_producer> producer, bool preview_producer, bool auto_play)
+    void load(spl::shared_ptr<frame_producer> producer,
+              bool                            preview_producer,
+              bool                            auto_play,
+              std::shared_ptr<item_transform> transform)
     {
-        background_ = std::move(producer);
-        auto_play_  = auto_play;
+        if (transform)
+            producer = create_placed_producer(producer, spl::make_shared_ptr(transform));
+
+        background_           = std::move(producer);
+        background_transform_ = std::move(transform);
+        auto_play_            = auto_play;
 
         if (auto_play_ && foreground_ == frame_producer::empty()) {
             play();
@@ -74,6 +98,8 @@ struct layer::impl
     void play()
     {
         if (background_ != frame_producer::empty()) {
+            prepare_transforms();
+
             if (!paused_) {
                 background_->leading_producer(foreground_);
             } else {
@@ -91,16 +117,60 @@ struct layer::impl
             foreground_ = std::move(background_);
             background_ = frame_producer::empty();
 
+            foreground_transform_ = std::move(background_transform_);
+            background_transform_ = nullptr;
+
             auto_play_ = false;
         }
 
         paused_ = false;
     }
 
+    /**
+     * When either the outgoing or incoming item has its own transform, then both have to be placed individually, as there
+     * is no single transform that fits the frames of a transition between them.
+     */
+    void prepare_transforms()
+    {
+        if (foreground_ == frame_producer::empty())
+            foreground_is_placed_ = false;
+
+        if (background_transform_) {
+            if (!foreground_is_placed_)
+                foreground_ = create_placed_producer(foreground_, layer_transform_, true);
+
+            // From now on this is only for the outgoing item, which should not follow later changes to the layer
+            live_transforms_.push_back(std::shared_ptr<item_transform>(layer_transform_));
+            layer_transform_ = spl::make_shared<item_transform>(layer_transform_->tween(), true);
+
+            live_transforms_.push_back(background_transform_);
+            foreground_is_placed_ = true;
+        } else if (foreground_is_placed_) {
+            background_ = create_placed_producer(background_, layer_transform_);
+        }
+    }
+
+    void tick_transforms()
+    {
+        live_transforms_.erase(std::remove_if(live_transforms_.begin(),
+                                              live_transforms_.end(),
+                                              [](const auto& weak) {
+                                                  auto transform = weak.lock();
+                                                  if (transform)
+                                                      transform->tick();
+                                                  return !transform;
+                                              }),
+                               live_transforms_.end());
+    }
+
+    void layer_transform(const tweened_transform& transform) { layer_transform_->tween() = transform; }
+
     void stop()
     {
-        foreground_ = frame_producer::empty();
-        auto_play_  = false;
+        foreground_           = frame_producer::empty();
+        foreground_transform_ = nullptr;
+        foreground_is_placed_ = false;
+        auto_play_            = false;
     }
 
     draw_frame receive(const video_field field, int nb_samples)
@@ -108,6 +178,15 @@ struct layer::impl
         try {
             if (foreground_->following_producer() != core::frame_producer::empty() && field != video_field::b) {
                 foreground_ = foreground_->following_producer();
+            }
+
+            if (foreground_is_placed_ && !foreground_transform_) {
+                // Once the transition from an item with its own transform is over, this can be a normal layer again
+                auto producer = unwrap_placed_producer(foreground_);
+                if (producer != foreground_) {
+                    foreground_           = producer;
+                    foreground_is_placed_ = false;
+                }
             }
 
             int64_t frames_left = 0;
@@ -155,7 +234,8 @@ struct layer::impl
 
         } catch (...) {
             CASPAR_LOG_CURRENT_EXCEPTION();
-            background_ = frame_producer::empty();
+            background_           = frame_producer::empty();
+            background_transform_ = nullptr;
             return draw_frame{};
         }
     }
@@ -175,22 +255,31 @@ layer& layer::operator=(layer&& other)
     return *this;
 }
 void layer::swap(layer& other) { impl_.swap(other.impl_); }
-void layer::load(spl::shared_ptr<frame_producer> frame_producer, bool preview, bool auto_play)
+void layer::load(spl::shared_ptr<frame_producer> frame_producer,
+                 bool                            preview,
+                 bool                            auto_play,
+                 std::shared_ptr<item_transform> transform)
 {
-    return impl_->load(std::move(frame_producer), preview, auto_play);
+    return impl_->load(std::move(frame_producer), preview, auto_play, std::move(transform));
 }
 void       layer::play() { impl_->play(); }
 void       layer::preview() { impl_->preview(false); }
 void       layer::pause() { impl_->pause(); }
 void       layer::resume() { impl_->resume(); }
 void       layer::stop() { impl_->stop(); }
+void       layer::tick_transforms() { impl_->tick_transforms(); }
 draw_frame layer::receive(const video_field field, int nb_samples) { return impl_->receive(field, nb_samples); }
 draw_frame layer::receive_background(const video_field field, int nb_samples)
 {
     return impl_->receive_background(field, nb_samples);
 }
-spl::shared_ptr<frame_producer> layer::foreground() const { return impl_->foreground_; }
-spl::shared_ptr<frame_producer> layer::background() const { return impl_->background_; }
+spl::shared_ptr<frame_producer> layer::foreground() const { return unwrap_placed_producer(impl_->foreground_); }
+spl::shared_ptr<frame_producer> layer::background() const { return unwrap_placed_producer(impl_->background_); }
 bool                            layer::has_background() const { return impl_->background_ != frame_producer::empty(); }
 core::monitor::state            layer::state() const { return impl_->state_; }
+std::shared_ptr<item_transform> layer::foreground_transform() const { return impl_->foreground_transform_; }
+void                            layer::layer_transform(const tweened_transform& transform)
+{
+    impl_->layer_transform(transform);
+}
 }} // namespace caspar::core

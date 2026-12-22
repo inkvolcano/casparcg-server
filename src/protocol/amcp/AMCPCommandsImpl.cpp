@@ -51,6 +51,7 @@
 #include <core/producer/color/color_producer.h>
 #include <core/producer/frame_producer.h>
 #include <core/producer/frame_producer_registry.h>
+#include <core/producer/item_transform.h>
 #include <core/producer/stage.h>
 #include <core/producer/transition/sting_producer.h>
 #include <core/producer/transition/transition_producer.h>
@@ -61,6 +62,7 @@
 #include <algorithm>
 #include <fstream>
 #include <future>
+#include <map>
 #include <memory>
 
 #include <boost/algorithm/string.hpp>
@@ -271,6 +273,12 @@ bool try_match_sting(const std::vector<std::wstring>& params, sting_info& stingI
     return true;
 }
 
+/**
+ * Consume a 'TRANSFORM "FILL 0.1 0.1 0.5 0.5 25 EASEINSINE|OPACITY 0.5"' parameter.
+ * An item that is loaded with this has its own transform, instead of using the one of the layer.
+ */
+std::shared_ptr<item_transform> consume_item_transform(command_context& ctx, size_t first_index = 1);
+
 // Basic Commands
 
 std::wstring loadbg_command(command_context& ctx)
@@ -281,6 +289,7 @@ std::wstring loadbg_command(command_context& ctx)
     core::diagnostics::call_context::for_thread().layer         = ctx.layer_index();
 
     auto channel   = ctx.channel.raw_channel;
+    auto transform = consume_item_transform(ctx);
     bool auto_play = contains_param(L"AUTO", ctx.parameters);
 
     try {
@@ -310,11 +319,14 @@ std::wstring loadbg_command(command_context& ctx)
 
         // TODO - we should pass the format into load(), so that we can catch it having changed since the producer was
         // initialised
-        ctx.channel.stage->load(ctx.layer_index(), transition_producer, false, auto_play); // TODO: LOOP
+        ctx.channel.stage->load(ctx.layer_index(), transition_producer, false, auto_play, transform); // TODO: LOOP
     } catch (file_not_found&) {
         if (contains_param(L"CLEAR_ON_404", ctx.parameters)) {
-            ctx.channel.stage->load(
-                ctx.layer_index(), core::create_color_producer(channel->frame_factory(), 0), false, auto_play);
+            ctx.channel.stage->load(ctx.layer_index(),
+                                    core::create_color_producer(channel->frame_factory(), 0),
+                                    false,
+                                    auto_play,
+                                    transform);
         }
         throw;
     }
@@ -332,16 +344,21 @@ std::wstring load_command(command_context& ctx)
         // Must be a promoting load
         ctx.channel.stage->preview(ctx.layer_index());
     } else {
+        auto transform = consume_item_transform(ctx);
+
         try {
             auto new_producer = ctx.static_context->producer_registry->create_producer(
                 get_producer_dependencies(ctx.channel.raw_channel, ctx), ctx.parameters);
             auto transition_producer = create_transition_producer(new_producer, transition_info{});
 
-            ctx.channel.stage->load(ctx.layer_index(), transition_producer, true);
+            ctx.channel.stage->load(ctx.layer_index(), transition_producer, true, false, transform);
         } catch (file_not_found&) {
             if (contains_param(L"CLEAR_ON_404", ctx.parameters)) {
-                ctx.channel.stage->load(
-                    ctx.layer_index(), core::create_color_producer(ctx.channel.raw_channel->frame_factory(), 0), true);
+                ctx.channel.stage->load(ctx.layer_index(),
+                                        core::create_color_producer(ctx.channel.raw_channel->frame_factory(), 0),
+                                        true,
+                                        false,
+                                        transform);
             }
             throw;
         }
@@ -685,7 +702,9 @@ std::wstring data_remove_command(command_context& ctx)
 
 std::wstring cg_add_command(command_context& ctx)
 {
-    // CG 1 ADD 0 "template_folder/templatename" [STARTLABEL] 0/1 [DATA]
+    // CG 1 ADD 0 "template_folder/templatename" [STARTLABEL] 0/1 [DATA] [TRANSFORM "..."]
+
+    auto transform = consume_item_transform(ctx, 3);
 
     int          layer = std::stoi(ctx.parameters.at(0));
     std::wstring label;             //_parameters[2]
@@ -729,7 +748,8 @@ std::wstring cg_add_command(command_context& ctx)
         ctx.static_context->cg_registry->get_or_create_proxy(spl::make_shared_ptr(ctx.channel.raw_channel),
                                                              get_producer_dependencies(ctx.channel.raw_channel, ctx),
                                                              ctx.layer_index(core::cg_proxy::DEFAULT_LAYER),
-                                                             filename);
+                                                             filename,
+                                                             transform);
 
     if (proxy == core::cg_proxy::empty())
         CASPAR_THROW_EXCEPTION(file_not_found() << msg_info(L"Could not find template " + filename));
@@ -872,7 +892,10 @@ class transforms_applier
 
     void apply()
     {
-        if (defer_) {
+        if (ctx_.collected_transforms) {
+            auto& collected = *ctx_.collected_transforms;
+            collected.insert(collected.end(), transforms_.begin(), transforms_.end());
+        } else if (defer_) {
             auto& defer_tranforms = deferred_transforms_[ctx_.channel_index];
             defer_tranforms.insert(defer_tranforms.end(), transforms_.begin(), transforms_.end());
         } else
@@ -1380,6 +1403,77 @@ std::wstring mixer_clear_command(command_context& ctx)
     return L"202 MIXER OK\r\n";
 }
 
+std::shared_ptr<item_transform> consume_item_transform(command_context& ctx, size_t first_index)
+{
+    using mixer_command_t = std::future<std::wstring> (*)(command_context&);
+
+    // The MIXER commands which are about a single layer
+    static const std::map<std::wstring, mixer_command_t> commands = {{L"KEYER", mixer_keyer_command},
+                                                                     {L"INVERT", mixer_invert_command},
+                                                                     {L"CHROMA", mixer_chroma_command},
+                                                                     {L"BLEND", mixer_blend_command},
+                                                                     {L"OPACITY", mixer_opacity_command},
+                                                                     {L"BRIGHTNESS", mixer_brightness_command},
+                                                                     {L"SATURATION", mixer_saturation_command},
+                                                                     {L"CONTRAST", mixer_contrast_command},
+                                                                     {L"LEVELS", mixer_levels_command},
+                                                                     {L"FILL", mixer_fill_command},
+                                                                     {L"CLIP", mixer_clip_command},
+                                                                     {L"ANCHOR", mixer_anchor_command},
+                                                                     {L"CROP", mixer_crop_command},
+                                                                     {L"ROTATION", mixer_rotation_command},
+                                                                     {L"PERSPECTIVE", mixer_perspective_command},
+                                                                     {L"VOLUME", mixer_volume_command}};
+
+    if (ctx.parameters.size() <= first_index)
+        return nullptr;
+
+    auto it = std::find_if(ctx.parameters.begin() + first_index, ctx.parameters.end(), param_comparer(L"TRANSFORM"));
+    if (it == ctx.parameters.end())
+        return nullptr;
+
+    if (it + 1 == ctx.parameters.end())
+        CASPAR_THROW_EXCEPTION(expected_user_error() << msg_info(L"TRANSFORM needs a value"));
+
+    std::vector<std::wstring> parts;
+    boost::split(parts, *(it + 1), boost::is_any_of(L"|"));
+    ctx.parameters.erase(it, it + 2);
+
+    std::vector<stage::transform_tuple_t> transforms;
+    for (auto& part : parts) {
+        boost::trim(part);
+        if (part.empty())
+            continue;
+
+        auto part_ctx                 = ctx;
+        part_ctx.collected_transforms = &transforms;
+        boost::split(part_ctx.parameters, part, boost::is_space(), boost::token_compress_on);
+
+        auto name = boost::to_upper_copy(part_ctx.parameters.front());
+        part_ctx.parameters.erase(part_ctx.parameters.begin());
+
+        // This is how every item starts
+        if (name == L"CLEAR")
+            continue;
+
+        auto command = commands.find(name);
+        if (command == commands.end() || part_ctx.parameters.empty())
+            CASPAR_THROW_EXCEPTION(expected_user_error() << msg_info(L"Invalid TRANSFORM: " + part));
+
+        try {
+            command->second(part_ctx);
+        } catch (std::invalid_argument&) {
+            CASPAR_THROW_EXCEPTION(expected_user_error() << msg_info(L"Invalid TRANSFORM: " + part));
+        }
+    }
+
+    auto result = std::make_shared<item_transform>();
+    for (auto& transform : transforms)
+        result->tween().apply(std::get<1>(transform), std::get<2>(transform), std::get<3>(transform));
+
+    return result;
+}
+
 std::wstring channel_grid_command(command_context& ctx)
 {
     int   index = 1;
@@ -1559,6 +1653,12 @@ std::wstring info_config_command(command_context& ctx)
 
     replyString << L"\r\n";
     return replyString.str();
+}
+
+std::wstring info_features_command(command_context& ctx)
+{
+    // Lets a client find out what it can use. A server without this command replies with the list of channels
+    return L"201 INFO FEATURES OK\r\nITEM_TRANSFORM\r\n";
 }
 
 std::wstring info_paths_command(command_context& ctx)
@@ -1787,6 +1887,7 @@ void register_commands(std::shared_ptr<amcp_command_repository_wrapper>& repo)
     repo->register_channel_command(L"Query Commands", L"INFO", info_channel_command, 0);
     repo->register_command(L"Query Commands", L"INFO", info_command, 0);
     repo->register_command(L"Query Commands", L"INFO CONFIG", info_config_command, 0);
+    repo->register_command(L"Query Commands", L"INFO FEATURES", info_features_command, 0);
     repo->register_command(L"Query Commands", L"INFO PATHS", info_paths_command, 0);
     repo->register_command(L"Query Commands", L"GL INFO", gl_info_command, 0);
     repo->register_command(L"Query Commands", L"GL GC", gl_gc_command, 0);

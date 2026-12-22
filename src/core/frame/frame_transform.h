@@ -26,6 +26,7 @@
 #include <core/mixer/image/blend_modes.h>
 
 #include <array>
+#include <functional>
 #include <optional>
 
 namespace caspar { namespace core {
@@ -163,6 +164,11 @@ class tweened_transform
     tweened_transform(const frame_transform& source, const frame_transform& dest, int duration, tweener tween);
 
     const frame_transform& dest() const;
+
+    /**
+     * Start moving from the current transform to a changed version of the destination
+     */
+    void apply(const std::function<frame_transform(frame_transform)>& transform, int duration, const tweener& tween);
 
     frame_transform fetch();
     void            tick(int num);

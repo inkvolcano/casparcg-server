@@ -31,6 +31,8 @@
 
 namespace caspar { namespace core {
 
+class item_transform;
+
 class cg_proxy
 {
   public:
@@ -77,7 +79,8 @@ class cg_producer_registry
     spl::shared_ptr<cg_proxy> get_or_create_proxy(const spl::shared_ptr<video_channel>& video_channel,
                                                   const frame_producer_dependencies&    dependencies,
                                                   int                                   render_layer,
-                                                  const std::wstring&                   filename) const;
+                                                  const std::wstring&                   filename,
+                                                  std::shared_ptr<item_transform>       transform = nullptr) const;
 
     bool         is_cg_extension(const std::wstring& extension) const;
     std::wstring get_cg_producer_name(const std::wstring& filename) const;

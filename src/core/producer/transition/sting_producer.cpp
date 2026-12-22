@@ -95,6 +95,18 @@ class sting_producer : public frame_producer
 
     void leading_producer(const spl::shared_ptr<frame_producer>& producer) override { src_producer_ = producer; }
 
+    bool wrap_destination(
+        const std::function<spl::shared_ptr<frame_producer>(const spl::shared_ptr<frame_producer>&)>& wrap) override
+    {
+        dst_producer_ = wrap(dst_producer_);
+
+        // The overlay follows the item that is coming in. The mask is positioned for each item in compose()
+        if (overlay_producer_ != frame_producer::empty())
+            overlay_producer_ = wrap(overlay_producer_);
+
+        return true;
+    }
+
     spl::shared_ptr<frame_producer> following_producer() const override
     {
         if (is_cut_mode_) {
@@ -371,6 +383,12 @@ class sting_producer : public frame_producer
     draw_frame
     compose(draw_frame dst_frame, draw_frame src_frame, draw_frame mask_frame, draw_frame overlay_frame) const
     {
+        // Avoid overwriting the volume of an item with its own transform
+        if (src_frame.has_placed())
+            src_frame = draw_frame::push(std::move(src_frame));
+        if (dst_frame.has_placed())
+            dst_frame = draw_frame::push(std::move(dst_frame));
+
         const double delta                           = get_audio_delta();
         src_frame.transform().audio_transform.volume = 1.0 - delta;
         dst_frame.transform().audio_transform.volume = delta;
@@ -379,6 +397,10 @@ class sting_producer : public frame_producer
         mask_frame.transform().image_transform.is_key  = true;
         mask_frame2.transform().image_transform.is_key = true;
         mask_frame2.transform().image_transform.invert = true;
+
+        // Before the trigger point there is no destination yet, but the overlay has the same transform
+        mask_frame  = draw_frame::place_like(std::move(mask_frame), dst_frame.has_placed() ? dst_frame : overlay_frame);
+        mask_frame2 = draw_frame::place_like(std::move(mask_frame2), src_frame);
 
         std::vector<draw_frame> frames;
         frames.push_back(std::move(mask_frame2));

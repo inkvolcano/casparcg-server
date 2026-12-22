@@ -217,6 +217,13 @@ tweened_transform::tweened_transform(const frame_transform& source,
 
 const frame_transform& tweened_transform::dest() const { return dest_; }
 
+void tweened_transform::apply(const std::function<frame_transform(frame_transform)>& transform,
+                              int                                                    duration,
+                              const tweener&                                         tween)
+{
+    *this = tweened_transform(fetch(), transform(dest_), duration, tween);
+}
+
 frame_transform tweened_transform::fetch()
 {
     return time_ == duration_
