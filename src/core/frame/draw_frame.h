@@ -36,6 +36,28 @@ class draw_frame final
     static draw_frame pop(const draw_frame& frame);
     static draw_frame empty();
 
+    /**
+     * Wrap a frame in the transform that belongs to the item it came from. The result is marked as "placed", which lets
+     * the frame of a transition between two items apply its movement and fading inside the transform of each item.
+     */
+    static draw_frame place(draw_frame content, const struct frame_transform& transform);
+
+    /**
+     * Put a frame (such as the mask of a sting) in the same position as an already placed frame. Only the geometry is
+     * used. The content is returned unchanged when the other frame is not placed.
+     */
+    static draw_frame place_like(draw_frame content, const draw_frame& other);
+
+    /**
+     * Turn a frame that is or holds placed frames into a normal frame, which can be used as the frame of a layer.
+     */
+    static draw_frame flatten_placed(draw_frame frame);
+
+    /**
+     * Whether this is a placed frame, or a group (such as a transition between two items) that holds placed frames.
+     */
+    bool has_placed() const;
+
     draw_frame();
     draw_frame(const draw_frame& other);
     draw_frame(draw_frame&& other);

@@ -27,6 +27,7 @@ set(SOURCES
 		producer/cg_proxy.cpp
 		producer/frame_producer.cpp
 		producer/frame_producer_registry.cpp
+		producer/item_transform.cpp
 		producer/layer.cpp
 		producer/stage.cpp
 
@@ -67,6 +68,7 @@ set(HEADERS
 		producer/cg_proxy.h
 		producer/frame_producer.h
 		producer/frame_producer_registry.h
+		producer/item_transform.h
 		producer/layer.h
 		producer/stage.h
 

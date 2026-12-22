@@ -2,6 +2,9 @@ Unreleased
 ==========================================
 
 ### Core
+##### Features
+* Transforms which belong to an item instead of to the layer, with the `TRANSFORM` parameter of PLAY, LOAD, LOADBG and CG ADD. See docs/item-transforms.md
+* AMCP: `INFO FEATURES`
 ##### Fixes
 * Transitions: WIPE was drawn as a cut
 

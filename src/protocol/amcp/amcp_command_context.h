@@ -25,6 +25,7 @@
 #include "amcp_command_repository.h"
 #include "amcp_shared.h"
 #include <accelerator/accelerator.h>
+#include <core/producer/stage.h>
 #include <future>
 #include <utility>
 
@@ -80,6 +81,9 @@ struct command_context
     const int                                           channel_index;
     const int                                           layer_id;
     std::vector<std::wstring>                           parameters;
+
+    // When set, the MIXER commands add their changes to this instead of applying them to the layer
+    std::vector<core::stage_base::transform_tuple_t>* collected_transforms = nullptr;
 
     int layer_index(int default_ = 0) const { return layer_id == -1 ? default_ : layer_id; }
 

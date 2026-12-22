@@ -89,6 +89,13 @@ class transition_producer : public frame_producer
 
     void leading_producer(const spl::shared_ptr<frame_producer>& producer) override { src_producer_ = producer; }
 
+    bool wrap_destination(
+        const std::function<spl::shared_ptr<frame_producer>(const spl::shared_ptr<frame_producer>&)>& wrap) override
+    {
+        dst_producer_ = wrap(dst_producer_);
+        return true;
+    }
+
     [[nodiscard]] spl::shared_ptr<frame_producer> following_producer() const override
     {
         return current_frame_ >= info_.duration && dst_is_ready_ ? dst_producer_ : core::frame_producer::empty();

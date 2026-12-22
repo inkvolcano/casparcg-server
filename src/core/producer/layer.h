@@ -28,7 +28,12 @@
 
 #include <common/memory.h>
 
+#include <memory>
+
 namespace caspar { namespace core {
+
+class item_transform;
+class tweened_transform;
 
 class layer final
 {
@@ -43,13 +48,28 @@ class layer final
 
     void swap(layer& other);
 
-    void load(spl::shared_ptr<frame_producer> producer, bool preview, bool auto_play = false);
+    /**
+     * When given a transform, the item is drawn with that instead of the transform of the layer
+     */
+    void load(spl::shared_ptr<frame_producer> producer,
+              bool                            preview,
+              bool                            auto_play = false,
+              std::shared_ptr<item_transform> transform = nullptr);
     void play();
     void preview();
     void pause();
     void resume();
     void stop();
 
+    /**
+     * Progress the animations of the transforms that belong to items
+     */
+    void tick_transforms();
+
+    /**
+     * Get the next frame. If has_placed() is true for the frame, then it already includes the transforms of the items and
+     * of the layer. Otherwise the transform of the layer has to be applied to it.
+     */
     draw_frame receive(const video_field field, int nb_samples);
     draw_frame receive_background(const video_field field, int nb_samples);
 
@@ -58,6 +78,17 @@ class layer final
     spl::shared_ptr<frame_producer> foreground() const;
     spl::shared_ptr<frame_producer> background() const;
     bool                            has_background() const;
+
+    /**
+     * The transform of the item in the foreground, or null if that uses the transform of the layer
+     */
+    std::shared_ptr<item_transform> foreground_transform() const;
+
+    /**
+     * Tell the layer about its current transform. This is needed when an item which uses it is in a transition together
+     * with an item which has its own.
+     */
+    void layer_transform(const tweened_transform& transform);
 
   private:
     struct impl;

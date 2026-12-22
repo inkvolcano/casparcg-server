@@ -26,6 +26,7 @@
 #include "../diagnostics/call_context.h"
 #include "../video_channel.h"
 #include "frame_producer.h"
+#include "item_transform.h"
 #include "stage.h"
 
 #include <common/env.h>
@@ -125,7 +126,8 @@ struct cg_producer_registry::impl
     spl::shared_ptr<cg_proxy> get_or_create_proxy(const spl::shared_ptr<video_channel>& video_channel,
                                                   const frame_producer_dependencies&    dependencies,
                                                   int                                   render_layer,
-                                                  const std::wstring&                   filename) const
+                                                  const std::wstring&                   filename,
+                                                  std::shared_ptr<item_transform>       transform) const
     {
         using namespace boost::filesystem;
 
@@ -147,8 +149,13 @@ struct cg_producer_registry::impl
             if (producer == core::frame_producer::empty())
                 return cg_proxy::empty();
 
-            video_channel->stage()->load(render_layer, producer);
+            video_channel->stage()->load(render_layer, producer, false, false, std::move(transform));
             video_channel->stage()->play(render_layer);
+        } else if (transform) {
+            // The template joins those already in this producer, so the transform is for all of them
+            auto destination = transform->tween().dest();
+            video_channel->stage()->apply_transform(
+                render_layer, [=](const frame_transform&) { return destination; }, 0, tweener(L"linear"));
         }
 
         return found->proxy_factory(producer);
@@ -245,9 +252,10 @@ spl::shared_ptr<cg_proxy> cg_producer_registry::get_proxy(const spl::shared_ptr<
 spl::shared_ptr<cg_proxy> cg_producer_registry::get_or_create_proxy(const spl::shared_ptr<video_channel>& video_channel,
                                                                     const frame_producer_dependencies&    dependencies,
                                                                     int                                   render_layer,
-                                                                    const std::wstring& filename) const
+                                                                    const std::wstring&             filename,
+                                                                    std::shared_ptr<item_transform> transform) const
 {
-    return impl_->get_or_create_proxy(video_channel, dependencies, render_layer, filename);
+    return impl_->get_or_create_proxy(video_channel, dependencies, render_layer, filename, std::move(transform));
 }
 
 bool cg_producer_registry::is_cg_extension(const std::wstring& extension) const

@@ -108,6 +108,16 @@ class frame_producer
     virtual std::optional<int64_t>          auto_play_delta() const { return {}; }
 
     /**
+     * Transitions replace the producer(s) they are transitioning to with the wrapped version(s), and return true.
+     * Any other producer returns false.
+     */
+    virtual bool wrap_destination(
+        const std::function<spl::shared_ptr<frame_producer>(const spl::shared_ptr<frame_producer>&)>& wrap)
+    {
+        return false;
+    }
+
+    /**
      * Some producers take a couple of frames before they produce frames.
      * While this returns false, the previous producer will be left running for a limited number of frames.
      */
