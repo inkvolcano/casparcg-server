@@ -1,3 +1,10 @@
+Unreleased
+==========================================
+
+### Core
+##### Fixes
+* Transitions: WIPE was drawn as a cut
+
 CasparCG 2.5.1 Stable
 ==========================================
 
