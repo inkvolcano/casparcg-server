@@ -289,7 +289,7 @@ struct server::impl
                                                 accelerator_.create_image_mixer(channel_id, depth),
                                                 [channel_id, weak_client](core::monitor::state channel_state) {
                                                     monitor::state state;
-                                                    state[""]["channel"][channel_id] = channel_state;
+                                                    state[""]["channel"][channel_id] = std::move(channel_state);
                                                     auto client                      = weak_client.lock();
                                                     if (client) {
                                                         client->send(std::move(state));

@@ -73,11 +73,13 @@ class const_frame final
                          const struct pixel_format_desc&        desc,
                          std::shared_ptr<core::texture>         texture = nullptr);
     const_frame(const const_frame& other);
+    const_frame(const_frame&& other) noexcept;
     const_frame(mutable_frame&& other);
 
     ~const_frame();
 
     const_frame& operator=(const const_frame& other);
+    const_frame& operator=(const_frame&& other) noexcept;
 
     const struct pixel_format_desc& pixel_format_desc() const;
 

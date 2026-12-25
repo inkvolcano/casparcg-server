@@ -70,6 +70,8 @@ class frame_geometry
     static const frame_geometry get_default_vflip(scale_mode = scale_mode::stretch);
 
   private:
+    static const frame_geometry create_default(scale_mode);
+
     struct impl;
     spl::shared_ptr<impl> impl_;
 };

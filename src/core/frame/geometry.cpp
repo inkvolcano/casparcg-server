@@ -66,6 +66,15 @@ const std::vector<frame_geometry::coord>& frame_geometry::data() const { return 
 
 const frame_geometry frame_geometry::get_default(scale_mode mode)
 {
+    if (mode == scale_mode::stretch) {
+        // Every frame starts with this one. It can't be changed, so it can be shared
+        static const frame_geometry stretch = create_default(mode);
+        return stretch;
+    }
+    return create_default(mode);
+}
+const frame_geometry frame_geometry::create_default(scale_mode mode)
+{
     std::vector<frame_geometry::coord> data{
         //    vertex    texture
         {0.0, 0.0, 0.0, 0.0}, // upper left

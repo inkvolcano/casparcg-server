@@ -184,14 +184,14 @@ struct client::impl : public spl::enable_shared_from_this<client::impl>
         });
     }
 
-    void send(const core::monitor::state& state)
+    void send(core::monitor::state state)
     {
         {
             std::lock_guard<std::mutex> lock(mutex_);
 
             // TODO: time_++ is a hack. Use proper channel time.
             bundle_time_ = time_++;
-            bundle_      = state;
+            bundle_      = std::move(state);
         }
         cond_.notify_all();
     }
@@ -220,6 +220,6 @@ std::shared_ptr<void> client::get_subscription_token(const boost::asio::ip::udp:
     return impl_->get_subscription_token(endpoint);
 }
 
-void client::send(const core::monitor::state& state) { impl_->send(state); }
+void client::send(core::monitor::state state) { impl_->send(std::move(state)); }
 
 }}} // namespace caspar::protocol::osc

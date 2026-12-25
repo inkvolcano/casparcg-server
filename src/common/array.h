@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace caspar {
@@ -50,7 +51,7 @@ class array final
 
     array(const array<T>&) = delete;
 
-    array(array&& other)
+    array(array&& other) noexcept
         : ptr_(other.ptr_)
         , size_(other.size_)
         , storage_(std::move(other.storage_))
@@ -109,7 +110,7 @@ class array<const T> final
         }
     }
 
-    array(const std::vector<T>& other)
+    array(std::vector<T> other)
     {
         auto storage = std::make_shared<std::vector<T>>(std::move(other));
         ptr_         = storage->data();
@@ -132,14 +133,22 @@ class array<const T> final
     {
     }
 
-    array(array<T>&& other)
+    array(array&& other) noexcept
         : ptr_(other.ptr_)
         , size_(other.size_)
-        , storage_(other.storage_)
+        , storage_(std::move(other.storage_))
     {
-        other.ptr_     = nullptr;
-        other.size_    = 0;
-        other.storage_ = nullptr;
+        other.ptr_  = nullptr;
+        other.size_ = 0;
+    }
+
+    array(array<T>&& other) noexcept
+        : ptr_(other.ptr_)
+        , size_(other.size_)
+        , storage_(std::move(other.storage_))
+    {
+        other.ptr_  = nullptr;
+        other.size_ = 0;
     }
 
     array& operator=(const array& other)
@@ -147,6 +156,16 @@ class array<const T> final
         ptr_     = other.ptr_;
         size_    = other.size_;
         storage_ = other.storage_;
+        return *this;
+    }
+
+    array& operator=(array&& other) noexcept
+    {
+        if (this != &other) {
+            ptr_     = std::exchange(other.ptr_, nullptr);
+            size_    = std::exchange(other.size_, 0);
+            storage_ = std::move(other.storage_);
+        }
         return *this;
     }
 

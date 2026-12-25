@@ -52,7 +52,8 @@ bool operator<(const route_id& a, const route_id& b) { return a.mode + (a.index 
 
 struct video_channel::impl final
 {
-    monitor::state state_;
+    monitor::state     state_;
+    mutable std::mutex state_mutex_;
 
     const channel_info channel_info_;
 
@@ -160,11 +161,12 @@ struct video_channel::impl final
                     // Mix
                     caspar::timer mix_timer;
                     auto          mixed_frame =
-                        has_consumers ? mixer_(stage_frames.frames, stage_frames.format_desc, stage_frames.nb_samples)
-                                               : const_frame{};
+                        has_consumers
+                                     ? mixer_(std::move(stage_frames.frames), stage_frames.format_desc, stage_frames.nb_samples)
+                                     : const_frame{};
                     auto mixed_frame2 =
                         has_consumers && stage_frames.format_desc.field_count == 2
-                            ? mixer_(stage_frames.frames2, stage_frames.format_desc, stage_frames.nb_samples)
+                            ? mixer_(std::move(stage_frames.frames2), stage_frames.format_desc, stage_frames.nb_samples)
                             : const_frame{};
                     graph_->set_value("mix-time", mix_timer.elapsed() * format_desc.hz * 0.5);
 
@@ -183,10 +185,13 @@ struct video_channel::impl final
                                                 stage_frames.format_desc.field_count,
                                             stage_frames.format_desc.framerate.denominator()};
                     state["format"]      = stage_frames.format_desc.name;
-                    state_               = state;
+                    {
+                        std::lock_guard<std::mutex> lock(state_mutex_);
+                        state_ = state;
+                    }
 
                     caspar::timer osc_timer;
-                    tick_(state_);
+                    tick_(std::move(state));
                     graph_->set_value("osc-time", osc_timer.elapsed() * stage_frames.format_desc.hz * 0.5);
                 } catch (...) {
                     CASPAR_LOG_CURRENT_EXCEPTION();
@@ -234,6 +239,12 @@ struct video_channel::impl final
         return L"video_channel[" + std::to_wstring(channel_info_.index) + L"|" + stage_->video_format_desc().name + L"]";
     }
 
+    core::monitor::state state() const
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return state_;
+    }
+
     int index() const { return channel_info_.index; }
 
     channel_info get_consumer_channel_info() const { return channel_info_; }
@@ -257,7 +268,7 @@ output&                             video_channel::output() { return impl_->outp
 spl::shared_ptr<frame_factory>      video_channel::frame_factory() { return impl_->image_mixer_; }
 int                                 video_channel::index() const { return impl_->index(); }
 channel_info         video_channel::get_consumer_channel_info() const { return impl_->get_consumer_channel_info(); };
-core::monitor::state video_channel::state() const { return impl_->state_; }
+core::monitor::state video_channel::state() const { return impl_->state(); }
 
 std::shared_ptr<route> video_channel::route(int index, route_mode mode) { return impl_->route(index, mode); }
 
