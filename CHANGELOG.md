@@ -5,6 +5,8 @@ Unreleased
 ##### Features
 * Transforms which belong to an item instead of to the layer, with the `TRANSFORM` parameter of PLAY, LOAD, LOADBG and CG ADD. See docs/item-transforms.md
 * AMCP: `INFO FEATURES`
+##### Improvements
+* Less CPU time per frame for clips, for layers with transforms, for mixing sound and for OSC. Nothing changes in the output
 ##### Fixes
 * Transitions: WIPE was drawn as a cut
 

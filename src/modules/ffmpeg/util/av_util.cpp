@@ -19,10 +19,14 @@ extern "C" {
 #pragma warning(pop)
 #endif
 
-#include <array>
+#include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
-#include <tbb/parallel_invoke.h>
+#include <tbb/partitioner.h>
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <tuple>
 
 namespace caspar { namespace ffmpeg {
@@ -41,6 +45,42 @@ std::shared_ptr<AVPacket> alloc_packet()
     if (!packet)
         FF_RET(AVERROR(ENOMEM), "av_packet_alloc");
     return packet;
+}
+
+/**
+ * Copy a plane into the (mapped) memory of a frame. The rows are split over some threads when that is worth the cost of
+ * waking them up.
+ */
+static void copy_plane(std::uint8_t*       dst,
+                       std::ptrdiff_t      dst_linesize,
+                       const std::uint8_t* src,
+                       std::ptrdiff_t      src_linesize,
+                       int                 height)
+{
+    auto copy_rows = [=](int begin, int end) {
+        if (dst_linesize == src_linesize) {
+            std::memcpy(dst + begin * dst_linesize, src + begin * src_linesize, (end - begin) * dst_linesize);
+            return;
+        }
+        for (int y = begin; y < end; ++y) {
+            std::memcpy(dst + y * dst_linesize, src + y * src_linesize, dst_linesize);
+        }
+    };
+
+    // Waking up the other threads costs more than it gains for a plane of a HD frame, but not for one of an UHD frame
+    constexpr std::ptrdiff_t chunk_size    = 1024 * 1024;
+    constexpr std::ptrdiff_t parallel_size = 4 * chunk_size;
+
+    if (dst_linesize <= 0 || height * dst_linesize < parallel_size) {
+        copy_rows(0, height);
+        return;
+    }
+
+    const auto rows = static_cast<int>((chunk_size + dst_linesize - 1) / dst_linesize);
+    tbb::parallel_for(
+        tbb::blocked_range<int>(0, height, rows),
+        [&](const tbb::blocked_range<int>& range) { copy_rows(range.begin(), range.end()); },
+        tbb::simple_partitioner());
 }
 
 core::mutable_frame make_frame(void*                            tag,
@@ -64,48 +104,44 @@ core::mutable_frame make_frame(void*                            tag,
         frame.geometry() = core::frame_geometry::get_default(scale_mode);
     }
 
-    tbb::parallel_invoke(
-        [&]() {
-            if (video) {
-                for (int n = 0; n < static_cast<int>(pix_desc.planes.size()); ++n) {
-                    auto frame_plan_index = data_map.empty() ? n : data_map.at(n);
+    if (video) {
+        for (int n = 0; n < static_cast<int>(pix_desc.planes.size()); ++n) {
+            auto frame_plan_index = data_map.empty() ? n : data_map.at(n);
 
-                    tbb::parallel_for(0, pix_desc.planes[n].height, [&](int y) {
-                        std::memcpy(frame.image_data(n).begin() + y * pix_desc.planes[n].linesize,
-                                    video->data[frame_plan_index] + y * video->linesize[frame_plan_index],
-                                    pix_desc.planes[n].linesize);
-                    });
-                }
-            }
-        },
-        [&]() {
-            if (audio) {
-                const int channel_count = 16;
-                frame.audio_data()      = std::vector<int32_t>(audio->nb_samples * channel_count, 0);
+            copy_plane(frame.image_data(n).begin(),
+                       pix_desc.planes[n].linesize,
+                       video->data[frame_plan_index],
+                       video->linesize[frame_plan_index],
+                       pix_desc.planes[n].height);
+        }
+    }
+
+    if (audio) {
+        const int channel_count = 16;
+        frame.audio_data()      = std::vector<int32_t>(audio->nb_samples * channel_count, 0);
 
 #if FFMPEG_NEW_CHANNEL_LAYOUT
-                auto source_channel_count = audio->ch_layout.nb_channels;
+        auto source_channel_count = audio->ch_layout.nb_channels;
 #else
-                auto source_channel_count = audio->channels;
+        auto source_channel_count = audio->channels;
 #endif
 
-                if (source_channel_count == channel_count) {
-                    std::memcpy(frame.audio_data().data(),
-                                reinterpret_cast<int32_t*>(audio->data[0]),
-                                sizeof(int32_t) * channel_count * audio->nb_samples);
-                } else {
-                    // This isn't pretty, but some callers may not provide 16 channels
+        if (source_channel_count == channel_count) {
+            std::memcpy(frame.audio_data().data(),
+                        reinterpret_cast<int32_t*>(audio->data[0]),
+                        sizeof(int32_t) * channel_count * audio->nb_samples);
+        } else {
+            // This isn't pretty, but some callers may not provide 16 channels
 
-                    auto dst = frame.audio_data().data();
-                    auto src = reinterpret_cast<int32_t*>(audio->data[0]);
-                    for (auto i = 0; i < audio->nb_samples; i++) {
-                        for (auto j = 0; j < std::min(channel_count, source_channel_count); ++j) {
-                            dst[i * channel_count + j] = src[i * source_channel_count + j];
-                        }
-                    }
+            auto dst = frame.audio_data().data();
+            auto src = reinterpret_cast<int32_t*>(audio->data[0]);
+            for (auto i = 0; i < audio->nb_samples; i++) {
+                for (auto j = 0; j < std::min(channel_count, source_channel_count); ++j) {
+                    dst[i * channel_count + j] = src[i * source_channel_count + j];
                 }
             }
-        });
+        }
+    }
 
     return frame;
 }
