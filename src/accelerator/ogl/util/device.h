@@ -25,8 +25,12 @@
 #include <common/array.h>
 #include <common/bit_depth.h>
 
+#include <core/frame/pixel_format.h>
+
 #include <functional>
 #include <future>
+#include <memory>
+#include <vector>
 
 #ifdef WIN32
 #include <GL/glew.h>
@@ -51,6 +55,12 @@ class device final
 
     std::future<std::shared_ptr<class texture>>
     copy_async(const array<const uint8_t>& source, int width, int height, int stride, common::bit_depth depth);
+
+    /**
+     * Copy all of the planes of a frame, which only needs to wake up the device once
+     */
+    std::vector<std::shared_future<std::shared_ptr<class texture>>>
+    copy_async(std::vector<array<const uint8_t>> sources, std::vector<core::pixel_format_desc::plane> planes);
     std::future<array<const uint8_t>> copy_async(const std::shared_ptr<class texture>& source);
 
 #ifdef WIN32

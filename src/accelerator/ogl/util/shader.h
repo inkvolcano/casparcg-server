@@ -37,18 +37,18 @@ class shader final
     shader(const std::string& vertex_source_str, const std::string& fragment_source_str);
     ~shader();
 
-    void set(const std::string& name, bool value);
-    void set(const std::string& name, int value);
-    void set(const std::string& name, float value);
-    void set(const std::string& name, double value0, double value1);
-    void set(const std::string& name, double value0, double value1, double value2);
-    void set(const std::string& name, double value);
-    void set_matrix3(const std::string& name, const float* value);
+    void set(const char* name, bool value);
+    void set(const char* name, int value);
+    void set(const char* name, float value);
+    void set(const char* name, double value0, double value1);
+    void set(const char* name, double value0, double value1, double value2);
+    void set(const char* name, double value);
+    void set_matrix3(const char* name, const float* value);
 
     GLint get_attrib_location(const char* name);
 
     template <typename E>
-    typename std::enable_if<std::is_enum<E>::value, void>::type set(const std::string& name, E value)
+    typename std::enable_if<std::is_enum<E>::value, void>::type set(const char* name, E value)
     {
         set(name, static_cast<typename std::underlying_type<E>::type>(value));
     }

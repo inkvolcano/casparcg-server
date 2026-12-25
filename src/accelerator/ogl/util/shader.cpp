@@ -24,14 +24,27 @@
 
 #include <GL/glew.h>
 
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <string>
 #include <unordered_map>
 
 namespace caspar { namespace accelerator { namespace ogl {
 
 struct shader::impl
 {
+    struct uniform
+    {
+        GLint                                        location = -1;
+        std::size_t                                  size     = 0; // of the last value which was set
+        std::array<unsigned char, 9 * sizeof(float)> value    = {};
+    };
+
     GLuint                                 program_;
-    std::unordered_map<std::string, GLint> uniform_locations_;
+    std::map<std::string, uniform, std::less<>> uniforms_;
     std::unordered_map<std::string, GLint> attrib_locations_;
 
     impl(const impl&)            = delete;
@@ -101,12 +114,30 @@ struct shader::impl
 
     ~impl() { glDeleteProgram(program_); }
 
-    GLint get_uniform_location(const char* name)
+    uniform& get_uniform(const char* name)
     {
-        auto it = uniform_locations_.find(name);
-        if (it == uniform_locations_.end())
-            it = uniform_locations_.insert(std::make_pair(name, glGetUniformLocation(program_, name))).first;
+        auto it = uniforms_.find(name);
+        if (it == uniforms_.end())
+            it = uniforms_.emplace(name, uniform{glGetUniformLocation(program_, name)}).first;
         return it->second;
+    }
+
+    /**
+     * Uniforms keep their value in the program, so there is no need to set one again when it has not changed
+     */
+    template <typename T, std::size_t N, typename Func>
+    void set_uniform(const char* name, const std::array<T, N>& value, const Func& apply)
+    {
+        static_assert(sizeof(value) <= sizeof(uniform::value));
+
+        auto& last = get_uniform(name);
+        if (last.size == sizeof(value) && std::memcmp(last.value.data(), value.data(), sizeof(value)) == 0)
+            return;
+
+        last.size = 0;
+        apply(last.location);
+        std::memcpy(last.value.data(), value.data(), sizeof(value));
+        last.size = sizeof(value);
     }
 
     GLint get_attrib_location(const char* name)
@@ -117,31 +148,38 @@ struct shader::impl
         return it->second;
     }
 
-    void set(const std::string& name, bool value) { set(name, value ? 1 : 0); }
+    void set(const char* name, bool value) { set(name, value ? 1 : 0); }
 
-    void set(const std::string& name, int value) { GL(glUniform1i(get_uniform_location(name.c_str()), value)); }
-
-    void set(const std::string& name, float value) { GL(glUniform1f(get_uniform_location(name.c_str()), value)); }
-
-    void set(const std::string& name, double value0, double value1)
+    void set(const char* name, int value)
     {
-        GL(glUniform2f(get_uniform_location(name.c_str()), static_cast<float>(value0), static_cast<float>(value1)));
-    }
-    void set(const std::string& name, double value0, double value1, double value2)
-    {
-        GL(glUniform3f(get_uniform_location(name.c_str()),
-                       static_cast<float>(value0),
-                       static_cast<float>(value1),
-                       static_cast<float>(value1)));
+        set_uniform(name, std::array<int, 1>{value}, [&](GLint location) { GL(glUniform1i(location, value)); });
     }
 
-    void set(const std::string& name, double value)
+    void set(const char* name, float value)
     {
-        GL(glUniform1f(get_uniform_location(name.c_str()), static_cast<float>(value)));
+        set_uniform(name, std::array<float, 1>{value}, [&](GLint location) { GL(glUniform1f(location, value)); });
     }
-    void set_matrix3(const std::string& name, const float* value)
+
+    void set(const char* name, double value0, double value1)
     {
-        GL(glUniformMatrix3fv(get_uniform_location(name.c_str()), 1, GL_TRUE, value));
+        const std::array<float, 2> value = {static_cast<float>(value0), static_cast<float>(value1)};
+        set_uniform(name, value, [&](GLint location) { GL(glUniform2f(location, value[0], value[1])); });
+    }
+
+    void set(const char* name, double value0, double value1, double value2)
+    {
+        const std::array<float, 3> value = {
+            static_cast<float>(value0), static_cast<float>(value1), static_cast<float>(value1)};
+        set_uniform(name, value, [&](GLint location) { GL(glUniform3f(location, value[0], value[1], value[2])); });
+    }
+
+    void set(const char* name, double value) { set(name, static_cast<float>(value)); }
+
+    void set_matrix3(const char* name, const float* value)
+    {
+        std::array<float, 9> matrix;
+        std::copy_n(value, matrix.size(), matrix.begin());
+        set_uniform(name, matrix, [&](GLint location) { GL(glUniformMatrix3fv(location, 1, GL_TRUE, value)); });
     }
 
     void use() { GL(glUseProgramObjectARB(program_)); }
@@ -152,16 +190,16 @@ shader::shader(const std::string& vertex_source_str, const std::string& fragment
 {
 }
 shader::~shader() {}
-void shader::set(const std::string& name, bool value) { impl_->set(name, value); }
-void shader::set(const std::string& name, int value) { impl_->set(name, value); }
-void shader::set(const std::string& name, float value) { impl_->set(name, value); }
-void shader::set(const std::string& name, double value0, double value1) { impl_->set(name, value0, value1); }
-void shader::set(const std::string& name, double value0, double value1, double value2)
+void shader::set(const char* name, bool value) { impl_->set(name, value); }
+void shader::set(const char* name, int value) { impl_->set(name, value); }
+void shader::set(const char* name, float value) { impl_->set(name, value); }
+void shader::set(const char* name, double value0, double value1) { impl_->set(name, value0, value1); }
+void shader::set(const char* name, double value0, double value1, double value2)
 {
     impl_->set(name, value0, value1, value2);
 }
-void  shader::set(const std::string& name, double value) { impl_->set(name, value); }
-void  shader::set_matrix3(const std::string& name, const float* value) { impl_->set_matrix3(name, value); }
+void  shader::set(const char* name, double value) { impl_->set(name, value); }
+void  shader::set_matrix3(const char* name, const float* value) { impl_->set_matrix3(name, value); }
 GLint shader::get_attrib_location(const char* name) { return impl_->get_attrib_location(name); }
 int   shader::id() const { return impl_->program_; }
 void  shader::use() const { impl_->use(); }

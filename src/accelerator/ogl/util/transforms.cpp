@@ -2,7 +2,8 @@
 #include "transforms.h"
 
 #include <algorithm>
-#include <unordered_set>
+#include <cstdint>
+#include <vector>
 
 namespace caspar::accelerator::ogl {
 
@@ -281,7 +282,7 @@ void fill_texture_q_for_quad(std::vector<wrapped_vertex>& coords)
         auto lrq = calc_q(d1, d3);
         auto llq = calc_q(d0, d2);
 
-        std::vector<double> q_values = {ulq, urq, lrq, llq};
+        const double q_values[] = {ulq, urq, lrq, llq};
 
         int corner = 0;
         for (auto& coord : coords) {
@@ -316,6 +317,9 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
     }
 
     std::vector<draw_crop_region> transformed_regions;
+
+    // Which of the points are outside of the edge that is being cropped
+    std::vector<std::uint8_t> outside_of_line;
 
     // Apply the transforms
     for (int i = (int)steps.size() - 1; i >= 0; i--) {
@@ -365,19 +369,22 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
             t_point from_point = crop_region.coords[l];
             t_point to_point   = crop_region.coords[to_index];
 
-            std::unordered_set<size_t> points_outside_of_line;
+            size_t outside_count = 0;
+            outside_of_line.assign(cropped_coords.size(), 0);
 
             // Figure out which points are outside the crop region
             for (size_t j = 0; j < cropped_coords.size(); ++j) {
                 bool v = point_is_outside_of_line(from_point, to_point, cropped_coords[j].vertex, invert_winding);
-                if (v)
-                    points_outside_of_line.insert(j);
+                if (v) {
+                    outside_of_line[j] = 1;
+                    ++outside_count;
+                }
             }
 
-            if (points_outside_of_line.empty()) {
+            if (outside_count == 0) {
                 // Line has no effect, skip
                 continue;
-            } else if (points_outside_of_line.size() == cropped_coords.size()) {
+            } else if (outside_count == cropped_coords.size()) {
                 // All are outside, shape has no geometry
                 return {};
             }
@@ -387,7 +394,7 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
 
             // Iterate through the coords
             for (size_t j = 0; j < cropped_coords.size(); ++j) {
-                if (points_outside_of_line.count(j) == 0) {
+                if (!outside_of_line[j]) {
                     new_coords.push_back(cropped_coords[j]);
                     continue;
                 }
@@ -395,8 +402,8 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
                 size_t prev_index = j == 0 ? cropped_coords.size() - 1 : j - 1;
                 size_t next_index = j == cropped_coords.size() - 1 ? 0 : j + 1;
 
-                bool prev_is_outside = points_outside_of_line.count(prev_index) == 1;
-                bool next_is_outside = points_outside_of_line.count(next_index) == 1;
+                bool prev_is_outside = outside_of_line[prev_index] != 0;
+                bool next_is_outside = outside_of_line[next_index] != 0;
 
                 if (prev_is_outside && next_is_outside) {
                     // Vertex and its edges are completely outside, skip
@@ -435,7 +442,7 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
             }
 
             // Polygon is cropped, update state
-            cropped_coords = new_coords;
+            cropped_coords = std::move(new_coords);
         }
 
         {
@@ -458,7 +465,7 @@ draw_transforms::transform_coords(const std::vector<core::frame_geometry::coord>
                 // Not enough coords to draw anything
                 return {};
             }
-            cropped_coords = new_coords;
+            cropped_coords = std::move(new_coords);
         }
     }
 

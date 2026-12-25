@@ -53,7 +53,7 @@ struct ogl_invalid_framebuffer_operation_ext : virtual ogl_exception
 {
 };
 
-void SMFL_GLCheckError(const std::string& expr, const char* func, const char* file, unsigned int line);
+void SMFL_GLCheckError(const char* expr, const char* func, const char* file, unsigned int line);
 
 // #ifdef _DEBUG
 

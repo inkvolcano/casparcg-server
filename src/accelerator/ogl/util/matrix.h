@@ -9,9 +9,12 @@
 
 namespace caspar::accelerator::ogl {
 
-typedef boost::numeric::ublas::matrix<double, boost::numeric::ublas::row_major, std::vector<double>> t_matrix;
+// These are always 3x3 and 3, so store the values inline
+typedef boost::numeric::ublas::
+    matrix<double, boost::numeric::ublas::row_major, boost::numeric::ublas::bounded_array<double, 9>>
+        t_matrix;
 
-typedef boost::numeric::ublas::vector<double, std::vector<double>> t_point;
+typedef boost::numeric::ublas::vector<double, boost::numeric::ublas::bounded_array<double, 3>> t_point;
 
 t_matrix get_vertex_matrix(const core::image_transform& transform, double aspect_ratio);
 

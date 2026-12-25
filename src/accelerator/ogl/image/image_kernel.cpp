@@ -94,6 +94,29 @@ struct image_kernel::impl
         ogl_->dispatch_sync([&] {
             GL(glGenVertexArrays(1, &vao_));
             GL(glGenBuffers(1, &vbo_));
+
+            // The layout of the vertices is always the same, and is kept in the vertex array
+            GL(glBindVertexArray(vao_));
+            GL(glBindBuffer(GL_ARRAY_BUFFER, vbo_));
+
+            auto stride = static_cast<GLsizei>(sizeof(core::frame_geometry::coord));
+
+            auto vtx_loc = shader_->get_attrib_location("Position");
+            auto tex_loc = shader_->get_attrib_location("TexCoordIn");
+
+            GL(glEnableVertexAttribArray(vtx_loc));
+            GL(glEnableVertexAttribArray(tex_loc));
+
+            GL(glVertexAttribPointer(vtx_loc, 2, GL_DOUBLE, GL_FALSE, stride, nullptr));
+            GL(glVertexAttribPointer(tex_loc, 4, GL_DOUBLE, GL_FALSE, stride, (GLvoid*)(2 * sizeof(GLdouble))));
+
+            GL(glBindVertexArray(0));
+            GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+
+            // Nothing on this context uses these
+            GL(glDisable(GL_DEPTH_TEST));
+            GL(glDisable(GL_SCISSOR_TEST));
+            GL(glDisable(GL_BLEND));
         });
     }
 
@@ -117,12 +140,11 @@ struct image_kernel::impl
             return;
         }
 
-        auto coords = params.geometry.data();
-        if (coords.empty()) {
+        if (params.geometry.data().empty()) {
             return;
         }
 
-        auto transforms = params.transforms;
+        auto transforms = std::move(params.transforms);
 
         auto const first_plane = params.pix_desc.planes.at(0);
         if (params.geometry.mode() != core::frame_geometry::scale_mode::stretch && first_plane.width > 0 &&
@@ -165,7 +187,7 @@ struct image_kernel::impl
             transforms = transforms.combine_transform(transform, params.aspect_ratio);
         }
 
-        coords = transforms.transform_coords(coords);
+        auto coords = transforms.transform_coords(params.geometry.data());
 
         // Skip drawing if all the coordinates will be outside the screen.
         if (coords.size() < 3 || is_outside_screen(coords)) {
@@ -283,7 +305,6 @@ struct image_kernel::impl
         // Setup drawing area
 
         GL(glViewport(0, 0, params.background->width(), params.background->height()));
-        glDisable(GL_DEPTH_TEST);
 
         // Set render target
         params.background->attach();
@@ -297,29 +318,11 @@ struct image_kernel::impl
                         coords.data(),
                         GL_STATIC_DRAW));
 
-        auto stride = static_cast<GLsizei>(sizeof(core::frame_geometry::coord));
-
-        auto vtx_loc = shader_->get_attrib_location("Position");
-        auto tex_loc = shader_->get_attrib_location("TexCoordIn");
-
-        GL(glEnableVertexAttribArray(vtx_loc));
-        GL(glEnableVertexAttribArray(tex_loc));
-
-        GL(glVertexAttribPointer(vtx_loc, 2, GL_DOUBLE, GL_FALSE, stride, nullptr));
-        GL(glVertexAttribPointer(tex_loc, 4, GL_DOUBLE, GL_FALSE, stride, (GLvoid*)(2 * sizeof(GLdouble))));
-
         GL(glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<GLsizei>(coords.size())));
         GL(glTextureBarrier());
 
-        GL(glDisableVertexAttribArray(vtx_loc));
-        GL(glDisableVertexAttribArray(tex_loc));
-
         GL(glBindVertexArray(0));
         GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
-
-        // Cleanup
-        GL(glDisable(GL_SCISSOR_TEST));
-        GL(glDisable(GL_BLEND));
     }
 };
 
@@ -328,6 +331,6 @@ image_kernel::image_kernel(const spl::shared_ptr<device>& ogl)
 {
 }
 image_kernel::~image_kernel() {}
-void image_kernel::draw(const draw_params& params) { impl_->draw(params); }
+void image_kernel::draw(draw_params params) { impl_->draw(std::move(params)); }
 
 } // namespace caspar::accelerator::ogl

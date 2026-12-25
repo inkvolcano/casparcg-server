@@ -2,12 +2,8 @@
 
 #include <core/frame/frame_transform.h>
 
-#include <common/except.h>
-#include <common/log.h>
-
 #include <cmath>
 #include <utility>
-#include <vector>
 
 #include <boost/numeric/ublas/io.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
@@ -18,18 +14,12 @@
 
 namespace caspar::accelerator::ogl {
 
-t_matrix create_matrix(std::vector<std::vector<double>> data)
+t_matrix create_matrix(const double (&data)[3][3])
 {
-    if (data.empty())
-        CASPAR_THROW_EXCEPTION(invalid_argument() << msg_info(L"data cannot be empty"));
-
-    t_matrix matrix(data.size(), data.at(0).size());
-    for (int y = 0; y < matrix.size1(); ++y) {
-        if (data.at(y).size() != matrix.size2())
-            CASPAR_THROW_EXCEPTION(invalid_argument() << msg_info(L"Each row must be of the same length"));
-
-        for (int x = 0; x < matrix.size2(); ++x)
-            matrix(x, y) = data.at(y).at(x);
+    t_matrix matrix(3, 3);
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x)
+            matrix(x, y) = data[y][x];
     }
     return matrix;
 }
