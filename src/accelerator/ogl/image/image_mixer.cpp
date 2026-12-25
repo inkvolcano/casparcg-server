@@ -125,7 +125,7 @@ class image_renderer
         std::shared_ptr<texture> layer_key_texture;
 
         for (auto& layer : layers) {
-            draw(target_texture, layer.sublayers, format_desc);
+            draw(target_texture, std::move(layer.sublayers), format_desc);
             draw(target_texture, std::move(layer), layer_key_texture, format_desc);
         }
     }
@@ -188,6 +188,7 @@ class image_renderer
         draw_params.aspect_ratio =
             static_cast<double>(format_desc.square_width) / static_cast<double>(format_desc.square_height);
 
+        draw_params.textures.reserve(item.textures.size());
         for (auto& future_texture : item.textures) {
             draw_params.textures.push_back(spl::make_shared_ptr(future_texture.get()));
         }
@@ -228,10 +229,10 @@ class image_renderer
         }
     }
 
-    void draw(std::shared_ptr<texture>&  target_texture,
-              std::shared_ptr<texture>&& source_texture,
-              core::video_format_desc    format_desc,
-              core::blend_mode           blend_mode = core::blend_mode::normal)
+    void draw(std::shared_ptr<texture>&      target_texture,
+              std::shared_ptr<texture>&&     source_texture,
+              const core::video_format_desc& format_desc,
+              core::blend_mode               blend_mode = core::blend_mode::normal)
     {
         if (!source_texture)
             return;
@@ -313,16 +314,14 @@ struct image_mixer::impl
         if (textures_ptr) {
             item.textures = *textures_ptr;
         } else {
+            std::vector<array<const std::uint8_t>> image_data;
             for (int n = 0; n < static_cast<int>(item.pix_desc.planes.size()); ++n) {
-                item.textures.emplace_back(ogl_->copy_async(frame.image_data(n),
-                                                            item.pix_desc.planes[n].width,
-                                                            item.pix_desc.planes[n].height,
-                                                            item.pix_desc.planes[n].stride,
-                                                            item.pix_desc.planes[n].depth));
+                image_data.push_back(frame.image_data(n));
             }
+            item.textures = ogl_->copy_async(std::move(image_data), item.pix_desc.planes);
         }
 
-        layer_stack_.back()->items.push_back(item);
+        layer_stack_.back()->items.push_back(std::move(item));
     }
 
     void pop()
@@ -361,15 +360,8 @@ struct image_mixer::impl
                                        if (!self) {
                                            return std::any{};
                                        }
-                                       std::vector<future_texture> textures;
-                                       for (int n = 0; n < static_cast<int>(desc.planes.size()); ++n) {
-                                           textures.emplace_back(self->ogl_->copy_async(image_data[n],
-                                                                                        desc.planes[n].width,
-                                                                                        desc.planes[n].height,
-                                                                                        desc.planes[n].stride,
-                                                                                        desc.planes[n].depth));
-                                       }
-                                       return std::make_shared<decltype(textures)>(std::move(textures));
+                                       return std::make_shared<std::vector<future_texture>>(
+                                           self->ogl_->copy_async(std::move(image_data), desc.planes));
                                    });
     }
 

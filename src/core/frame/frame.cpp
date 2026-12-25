@@ -159,10 +159,19 @@ const_frame::const_frame(const const_frame& other)
     : impl_(other.impl_)
 {
 }
+const_frame::const_frame(const_frame&& other) noexcept
+    : impl_(std::move(other.impl_))
+{
+}
 const_frame::~const_frame() {}
 const_frame& const_frame::operator=(const const_frame& other)
 {
     impl_ = other.impl_;
+    return *this;
+}
+const_frame& const_frame::operator=(const_frame&& other) noexcept
+{
+    impl_ = std::move(other.impl_);
     return *this;
 }
 bool                     const_frame::operator==(const const_frame& other) const { return impl_ == other.impl_; }

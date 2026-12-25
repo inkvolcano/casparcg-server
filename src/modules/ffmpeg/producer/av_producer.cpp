@@ -50,6 +50,7 @@ extern "C" {
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <exception>
 #include <iomanip>
 #include <memory>
 #include <queue>
@@ -754,7 +755,6 @@ struct AVProducer::Impl
     int                       buffer_capacity_ = static_cast<int>(format_desc_.fps) / 4;
 
     std::optional<caspar::executor> video_executor_;
-    std::optional<caspar::executor> audio_executor_;
 
     int latency_ = 0;
 
@@ -786,7 +786,6 @@ struct AVProducer::Impl
         , seekable_(seekable)
         , scale_mode_(scale_mode)
         , video_executor_(L"video-executor")
-        , audio_executor_(L"audio-executor")
     {
         diagnostics::register_graph(graph_);
         graph_->set_color("underflow", diagnostics::color(0.6f, 0.3f, 0.9f));
@@ -833,7 +832,6 @@ struct AVProducer::Impl
         }
 
         video_executor_.reset();
-        audio_executor_.reset();
 
         CASPAR_LOG(debug) << print() << " Joined";
     }
@@ -926,18 +924,27 @@ struct AVProducer::Impl
             {
                 progress |= schedule();
 
-                std::vector<std::future<bool>> futures;
+                const bool needs_video = !video_filter_.frame && !video_filter_.eof;
+                const bool needs_audio = !audio_filter_.frame && !audio_filter_.eof;
 
-                if (!video_filter_.frame) {
-                    futures.push_back(video_executor_->begin_invoke([&]() { return video_filter_(); }));
-                }
+                if (needs_video && needs_audio) {
+                    // Another thread is only needed when there is something to do at the same time
+                    auto               video = video_executor_->begin_invoke([&]() { return video_filter_(); });
+                    std::exception_ptr audio_exception;
+                    try {
+                        progress |= audio_filter_(audio_cadence[0]);
+                    } catch (...) {
+                        audio_exception = std::current_exception();
+                    }
 
-                if (!audio_filter_.frame) {
-                    futures.push_back(audio_executor_->begin_invoke([&]() { return audio_filter_(audio_cadence[0]); }));
-                }
-
-                for (auto& future : futures) {
-                    progress |= future.get();
+                    progress |= video.get();
+                    if (audio_exception) {
+                        std::rethrow_exception(audio_exception);
+                    }
+                } else if (needs_video) {
+                    progress |= video_filter_();
+                } else if (needs_audio) {
+                    progress |= audio_filter_(audio_cadence[0]);
                 }
             }
 

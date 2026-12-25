@@ -249,26 +249,53 @@ struct device::impl : public std::enable_shared_from_this<impl>
         return array<uint8_t>(ptr, buf->size(), std::move(buf));
     }
 
+    // Must be called on the device thread
+    std::shared_ptr<texture>
+    copy_to_texture(const array<const uint8_t>& source, int width, int height, int stride, common::bit_depth depth)
+    {
+        std::shared_ptr<buffer> buf;
+
+        auto tmp = source.storage<std::shared_ptr<buffer>>();
+        if (tmp) {
+            buf = *tmp;
+        } else {
+            buf = create_buffer(static_cast<int>(source.size()), true);
+            // TODO (perf) Copy inside a TBB worker.
+            std::memcpy(buf->data(), source.data(), source.size());
+        }
+
+        auto tex = create_texture(width, height, stride, depth, false);
+        tex->copy_from(*buf);
+        // TODO (perf) save tex on source
+        return tex;
+    }
+
     std::future<std::shared_ptr<texture>>
     copy_async(const array<const uint8_t>& source, int width, int height, int stride, common::bit_depth depth)
     {
-        return dispatch_async([=] {
-            std::shared_ptr<buffer> buf;
+        return dispatch_async([=] { return copy_to_texture(source, width, height, stride, depth); });
+    }
 
-            auto tmp = source.storage<std::shared_ptr<buffer>>();
-            if (tmp) {
-                buf = *tmp;
-            } else {
-                buf = create_buffer(static_cast<int>(source.size()), true);
-                // TODO (perf) Copy inside a TBB worker.
-                std::memcpy(buf->data(), source.data(), source.size());
-            }
+    std::vector<std::shared_future<std::shared_ptr<texture>>>
+    copy_async(std::vector<array<const uint8_t>> sources, std::vector<core::pixel_format_desc::plane> planes)
+    {
+        std::vector<std::packaged_task<std::shared_ptr<texture>()>> tasks;
+        std::vector<std::shared_future<std::shared_ptr<texture>>>   futures;
+        tasks.reserve(planes.size());
+        futures.reserve(planes.size());
 
-            auto tex = create_texture(width, height, stride, depth, false);
-            tex->copy_from(*buf);
-            // TODO (perf) save tex on source
-            return tex;
+        for (size_t n = 0; n < planes.size(); ++n) {
+            tasks.emplace_back([this, source = std::move(sources.at(n)), plane = planes[n]] {
+                return copy_to_texture(source, plane.width, plane.height, plane.stride, plane.depth);
+            });
+            futures.emplace_back(tasks.back().get_future());
+        }
+
+        boost::asio::dispatch(io_context_, [tasks = std::move(tasks)]() mutable {
+            for (auto& task : tasks)
+                task();
         });
+        return futures;
     }
 
     std::future<array<const uint8_t>> copy_async(const std::shared_ptr<texture>& source)
@@ -456,6 +483,11 @@ std::future<std::shared_ptr<texture>>
 device::copy_async(const array<const uint8_t>& source, int width, int height, int stride, common::bit_depth depth)
 {
     return impl_->copy_async(source, width, height, stride, depth);
+}
+std::vector<std::shared_future<std::shared_ptr<texture>>>
+device::copy_async(std::vector<array<const uint8_t>> sources, std::vector<core::pixel_format_desc::plane> planes)
+{
+    return impl_->copy_async(std::move(sources), std::move(planes));
 }
 std::future<array<const uint8_t>> device::copy_async(const std::shared_ptr<texture>& source)
 {

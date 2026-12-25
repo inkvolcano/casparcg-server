@@ -147,11 +147,12 @@ struct stage::impl : public std::enable_shared_from_this<impl>
     {
     }
 
-    const stage_frames operator()(uint64_t                                     frame_number,
-                                  std::vector<int>&                            fetch_background,
-                                  std::function<void(int, const layer_frame&)> routesCb)
+    stage_frames operator()(uint64_t                                            frame_number,
+                            const std::vector<int>&                             fetch_background,
+                            const std::function<void(int, const layer_frame&)>& routesCb)
     {
-        return executor_.invoke([=] {
+        // This waits until it has run, so that the arguments can be used by reference
+        return executor_.invoke([&] {
             std::map<int, layer_frame> frames;
             stage_frames               result = {};
 
@@ -226,16 +227,20 @@ struct stage::impl : public std::enable_shared_from_this<impl>
                             res.background2 = layer.receive_background(video_field::b, result.nb_samples);
                     }
 
-                    frames[p->first] = res;
-
                     // push received foreground frame to any configured route producer
                     routesCb(p->first, res);
+
+                    frames[p->first] = std::move(res);
                 }
 
+                result.frames.reserve(frames.size());
+                if (is_interlaced)
+                    result.frames2.reserve(frames.size());
+
                 for (auto& p : frames) {
-                    result.frames.push_back(p.second.foreground1);
+                    result.frames.push_back(std::move(p.second.foreground1));
                     if (is_interlaced)
-                        result.frames2.push_back(p.second.foreground2);
+                        result.frames2.push_back(std::move(p.second.foreground2));
                 }
 
                 {
@@ -270,7 +275,7 @@ struct stage::impl : public std::enable_shared_from_this<impl>
             // Tell the compositor that these are layers, matching what normal rendering does
             frame.transform().image_transform.layer_depth = 1;
         }
-        return core::draw_frame(frames);
+        return core::draw_frame(std::move(frames));
     }
 
     std::future<void>
@@ -546,9 +551,9 @@ stage::swap_layer(int index, int other_index, const std::shared_ptr<stage_base>&
 }
 std::future<std::shared_ptr<frame_producer>> stage::foreground(int index) { return impl_->foreground(index); }
 std::future<std::shared_ptr<frame_producer>> stage::background(int index) { return impl_->background(index); }
-const stage_frames                           stage::operator()(uint64_t                                     frame_number,
-                                     std::vector<int>&                            fetch_background,
-                                     std::function<void(int, const layer_frame&)> routesCb)
+stage_frames                                 stage::operator()(uint64_t                                            frame_number,
+                               const std::vector<int>&                             fetch_background,
+                               const std::function<void(int, const layer_frame&)>& routesCb)
 {
     return (*impl_)(frame_number, fetch_background, routesCb);
 }

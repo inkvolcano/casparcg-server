@@ -25,6 +25,8 @@
 
 #include <cstdint>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <boost/container/flat_map.hpp>
@@ -41,14 +43,24 @@ class state
 {
     data_map_t data_;
 
+    template <typename T>
+    static std::string key_to_string(const T& key)
+    {
+        if constexpr (std::is_convertible_v<const T&, std::string>) {
+            return key;
+        } else {
+            return boost::lexical_cast<std::string>(key);
+        }
+    }
+
     class state_proxy
     {
         std::string key_;
         data_map_t& data_;
 
       public:
-        state_proxy(const std::string& key, data_map_t& data)
-            : key_(key)
+        state_proxy(std::string key, data_map_t& data)
+            : key_(std::move(key))
             , data_(data)
         {
         }
@@ -68,7 +80,7 @@ class state
         template <typename T>
         state_proxy operator[](const T& key)
         {
-            return state_proxy(key_ + "/" + boost::lexical_cast<std::string>(key), data_);
+            return state_proxy(key_ + "/" + key_to_string(key), data_);
         }
 
         template <typename T>
@@ -87,32 +99,48 @@ class state
         state_proxy& operator=(const state& other)
         {
             for (auto& p : other) {
-                data_[key_ + "/" + p.first] = std::move(p.second);
+                data_[key_ + "/" + p.first] = p.second;
+            }
+            return *this;
+        }
+
+        state_proxy& operator=(state&& other)
+        {
+            const auto prefix = key_ + "/";
+
+            // The order of the keys does not change when all of them get the same prefix
+            auto values = other.data_.extract_sequence();
+            for (auto& p : values) {
+                p.first.insert(0, prefix);
+            }
+
+            if (data_.empty()) {
+                data_.adopt_sequence(boost::container::ordered_unique_range, std::move(values));
+            } else {
+                data_.reserve(data_.size() + values.size());
+                for (auto& p : values) {
+                    data_.insert_or_assign(std::move(p.first), std::move(p.second));
+                }
             }
             return *this;
         }
     };
 
   public:
-    state() = default;
-    state(const state& other)
-        : data_(other.data_)
-    {
-    }
+    state()                       = default;
+    state(const state&)           = default;
+    state(state&& other) noexcept = default;
     state(data_map_t data)
         : data_(std::move(data))
     {
     }
-    state& operator=(const state& other)
-    {
-        data_ = other.data_;
-        return *this;
-    }
+    state& operator=(const state&)           = default;
+    state& operator=(state&& other) noexcept = default;
 
     template <typename T>
     state_proxy operator[](const T& key)
     {
-        return state_proxy(boost::lexical_cast<std::string>(key), data_);
+        return state_proxy(key_to_string(key), data_);
     }
 
     data_map_t::const_iterator begin() const { return data_.begin(); }

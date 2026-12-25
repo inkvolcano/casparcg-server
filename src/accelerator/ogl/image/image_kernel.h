@@ -67,7 +67,7 @@ class image_kernel final
     explicit image_kernel(const spl::shared_ptr<class device>& ogl);
     ~image_kernel();
 
-    void draw(const draw_params& params);
+    void draw(draw_params params);
 
   private:
     struct impl;

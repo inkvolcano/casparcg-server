@@ -122,9 +122,9 @@ class stage final : public stage_base
                    spl::shared_ptr<caspar::diagnostics::graph> graph,
                    const core::video_format_desc&              format_desc);
 
-    const stage_frames operator()(uint64_t                                     frame_number,
-                                  std::vector<int>&                            fetch_background,
-                                  std::function<void(int, const layer_frame&)> routesCb);
+    stage_frames operator()(uint64_t                                            frame_number,
+                            const std::vector<int>&                             fetch_background,
+                            const std::function<void(int, const layer_frame&)>& routesCb);
 
     std::future<void>            apply_transforms(const std::vector<transform_tuple_t>& transforms) override;
     std::future<void>            apply_transform(int                     index,

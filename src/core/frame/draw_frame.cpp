@@ -132,14 +132,11 @@ draw_frame::draw_frame()
 {
 }
 draw_frame::draw_frame(const draw_frame& other)
-    : impl_(new impl())
+    : impl_(new impl(*other.impl_))
 {
-    impl_->frame_     = other.impl_->frame_;
-    impl_->transform_ = other.impl_->transform_;
-    impl_->placed_    = other.impl_->placed_;
 }
 
-draw_frame::draw_frame(draw_frame&& other)
+draw_frame::draw_frame(draw_frame&& other) noexcept
     : impl_(std::move(other.impl_))
 {
 }
@@ -175,6 +172,7 @@ draw_frame draw_frame::over(draw_frame frame1, draw_frame frame2)
     }
 
     std::vector<draw_frame> frames;
+    frames.reserve(2);
     frames.push_back(std::move(frame1));
     frames.push_back(std::move(frame2));
     return draw_frame(std::move(frames));
@@ -187,6 +185,7 @@ draw_frame draw_frame::mask(draw_frame fill, draw_frame key)
     }
 
     std::vector<draw_frame> frames;
+    frames.reserve(2);
     key.transform().image_transform.is_key = true;
     frames.push_back(std::move(key));
     frames.push_back(std::move(fill));
@@ -205,7 +204,7 @@ draw_frame draw_frame::push(draw_frame frame, const frame_transform& transform)
     std::vector<draw_frame> frames;
     frames.push_back(std::move(frame));
     auto result        = draw_frame(std::move(frames));
-    result.transform() = std::move(transform);
+    result.transform() = transform;
     return result;
 }
 

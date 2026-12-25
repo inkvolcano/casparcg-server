@@ -64,6 +64,7 @@ struct audio_mixer::impl
     size_t                                      max_buffer_size_{0};
     bool                                        has_variable_cadence_{false};
     std::vector<int32_t>                        silence_buffer_;
+    std::vector<double>                         mixed_; // Kept to reuse the memory
     int                                         channels_{0};
 
     impl(spl::shared_ptr<diagnostics::graph> graph)
@@ -96,6 +97,43 @@ struct audio_mixer::impl
     void set_master_volume(float volume) { master_volume_ = volume; }
 
     float get_master_volume() { return master_volume_; }
+
+    /**
+     * Add samples to the mix. The volume is given by a function of the index of the sample.
+     */
+    template <typename Volume>
+    static void add_samples(std::vector<double>& mixed,
+                            const int32_t*       last_ptr,
+                            size_t               last_size,
+                            const int32_t*       ptr,
+                            size_t               item_size,
+                            size_t               channels,
+                            const Volume&        volume)
+    {
+        const auto dst      = mixed.data();
+        const auto dst_size = mixed.size();
+        const auto last_end = std::min(last_size, dst_size);
+        const auto item_end = std::min(last_size + item_size, dst_size);
+
+        // What was left over from the previous frame
+        for (size_t n = 0; n < last_end; ++n) {
+            dst[n] += static_cast<double>(last_ptr[n]) * volume(n);
+        }
+
+        for (size_t n = last_end; n < item_end; ++n) {
+            dst[n] += static_cast<double>(ptr[n - last_size]) * volume(n);
+        }
+
+        // If we run out of samples, hold the last sample value per channel
+        for (size_t n = item_end; n < dst_size; ++n) {
+            int channel_pos = static_cast<int>(n % channels);
+            int offset      = static_cast<int>(item_size) - (static_cast<int>(channels) - channel_pos);
+            if (offset < 0) {
+                offset = channel_pos;
+            }
+            dst[n] += static_cast<double>(ptr[offset]) * volume(n);
+        }
+    }
 
     array<const int32_t> mix(const video_format_desc& format_desc, int nb_samples)
     {
@@ -131,7 +169,8 @@ struct audio_mixer::impl
 
         auto items    = std::move(items_);
         auto result   = std::vector<int32_t>(size_t(nb_samples) * channels_, 0);
-        auto mixed = std::vector<double>(size_t(nb_samples) * channels_, 0.0f);
+        auto& mixed    = mixed_;
+        mixed.assign(size_t(nb_samples) * channels_, 0.0);
 
         std::map<const void*, std::vector<int32_t>> next_audio_streams;
         std::map<const void*, double> next_volumes;
@@ -168,41 +207,25 @@ struct audio_mixer::impl
             // Store current volume for next frame
             next_volumes[item.tag] = item.transform.volume;
 
-            // Sample collection and volume application loop
-            for (auto n = 0; n < dst_size; ++n) {
-                double sample_value = 0.0;
-                
-                if (last_ptr && n < last_size) {
-                    sample_value = static_cast<double>(last_ptr[n]);
-                } else if (n < last_size + item_size) {
-                    sample_value = static_cast<double>(ptr[n - last_size]);
-                } else {
-                    // If we run out of samples, hold the last sample value per channel
-                    int channel_pos = n % channels_;
-                    int offset = int(item_size) - (channels_ - channel_pos);
-                    if (offset < 0) {
-                        offset = channel_pos;
-                    }
-                    sample_value = static_cast<double>(ptr[offset]);
-                }
-                
-                double applied_volume = item.transform.volume;
-                
-                // Apply sample-level volume ramping if not immediate volume and there's a volume change
-                if (!item.transform.immediate_volume && std::abs(item.transform.volume - previous_volume) > 0.001) {
-                    size_t sample_index = n / channels_;
-                    size_t total_samples = dst_size / channels_;
-                    
+            const double volume = item.transform.volume;
+
+            // Apply sample-level volume ramping if not immediate volume and there's a volume change
+            if (!item.transform.immediate_volume && std::abs(volume - previous_volume) > 0.001) {
+                const size_t channels      = channels_;
+                const size_t total_samples = dst_size / channels;
+
+                add_samples(mixed, last_ptr, last_size, ptr, item_size, channels, [=](size_t n) {
                     // Calculate linear interpolation position (0.0 to 1.0)
-                    double position = total_samples > 1 ? 
-                        static_cast<double>(sample_index) / static_cast<double>(total_samples - 1) : 1.0;
+                    double position = total_samples > 1
+                                          ? static_cast<double>(n / channels) / static_cast<double>(total_samples - 1)
+                                          : 1.0;
                     position = std::min(1.0, std::max(0.0, position)); // Clamp between 0 and 1
 
                     // Linear interpolation between previous and current volume
-                    applied_volume = previous_volume + (item.transform.volume - previous_volume) * position;
-                }
-                
-                mixed[n] += sample_value * applied_volume;
+                    return previous_volume + (volume - previous_volume) * position;
+                });
+            } else {
+                add_samples(mixed, last_ptr, last_size, ptr, item_size, channels_, [=](size_t) { return volume; });
             }
 
             if (has_variable_cadence_ && item.tag) {
@@ -236,16 +259,11 @@ struct audio_mixer::impl
         previous_volumes_ = std::move(next_volumes);
         audio_streams_ = std::move(next_audio_streams);
 
-        auto master_volume = master_volume_.load();
-        for (auto n = 0; n < mixed.size(); ++n) {
-            auto sample = mixed[n] * master_volume;
-            if (sample > std::numeric_limits<int32_t>::max()) {
-                result[n] = std::numeric_limits<int32_t>::max();
-            } else if (sample < std::numeric_limits<int32_t>::min()) {
-                result[n] = std::numeric_limits<int32_t>::min();
-            } else {
-                result[n] = static_cast<int32_t>(sample);
-            }
+        const double master_volume = master_volume_.load();
+        const double min_sample    = std::numeric_limits<int32_t>::min();
+        const double max_sample    = std::numeric_limits<int32_t>::max();
+        for (size_t n = 0; n < mixed.size(); ++n) {
+            result[n] = static_cast<int32_t>(std::min(std::max(mixed[n] * master_volume, min_sample), max_sample));
         }
 
         auto max = std::vector<int32_t>(channels_, std::numeric_limits<int32_t>::min());
