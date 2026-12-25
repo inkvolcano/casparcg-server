@@ -9,6 +9,7 @@ Unreleased
 * Less CPU time per frame for clips, for layers with transforms, for mixing sound and for OSC. Nothing changes in the output
 ##### Fixes
 * Transitions: WIPE was drawn as a cut
+* Mixer: SATURATION gave wrong greys, as the weight for blue was wrong
 
 CasparCG 2.5.1 Stable
 ==========================================

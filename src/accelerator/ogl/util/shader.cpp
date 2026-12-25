@@ -169,7 +169,7 @@ struct shader::impl
     void set(const char* name, double value0, double value1, double value2)
     {
         const std::array<float, 3> value = {
-            static_cast<float>(value0), static_cast<float>(value1), static_cast<float>(value1)};
+            static_cast<float>(value0), static_cast<float>(value1), static_cast<float>(value2)};
         set_uniform(name, value, [&](GLint location) { GL(glUniform3f(location, value[0], value[1], value[2])); });
     }
 
